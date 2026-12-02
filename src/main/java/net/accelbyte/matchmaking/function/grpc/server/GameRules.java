@@ -1,5 +1,6 @@
 package net.accelbyte.matchmaking.function.grpc.server;
 
+import com.google.gson.annotations.SerializedName;
 import lombok.Data;
 
 /**
@@ -9,6 +10,8 @@ import lombok.Data;
 public class GameRules {
     private int shipCountMin;
     private int shipCountMax;
+    // Rulesets name this auto_backfill, as the Go, C# and Python apps read it.
+    @SerializedName(value = "auto_backfill", alternate = "autoBackfill")
     private boolean autoBackfill;
     private AllianceRule alliance;
 
