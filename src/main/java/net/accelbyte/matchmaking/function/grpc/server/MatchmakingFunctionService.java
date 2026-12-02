@@ -8,7 +8,9 @@ import lombok.extern.slf4j.Slf4j;
 
 import com.google.gson.Gson;
 import net.accelbyte.matchmakingv2.matchfunction.*;
+import net.accelbyte.matchmaking.function.grpc.server.observability.Obs;
 import net.accelbyte.matchmaking.util.ConversionUtils;
+import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import org.lognet.springboot.grpc.GRpcService;
 
@@ -107,14 +109,12 @@ public class MatchmakingFunctionService extends MatchFunctionGrpc.MatchFunctionI
 
                             // Validate rules
                             if (gameRules.getAlliance() != null && !gameRules.getAlliance().isValid()) {
-                                log.error("Invalid alliance rule: minNumber > maxNumber or playerMinNumber > playerMaxNumber");
-                                responseObserver.onError(new RuntimeException("Invalid alliance rule configuration"));
+                                rejectRules(responseObserver, "Invalid alliance rule configuration", null);
                                 return;
                             }
 
                             if (gameRules.getShipCountMin() > gameRules.getShipCountMax()) {
-                                log.error("Invalid ship count rule: ShipCountMax < ShipCountMin");
-                                responseObserver.onError(new RuntimeException("ShipCountMax is less than ShipCountMin"));
+                                rejectRules(responseObserver, "ShipCountMax is less than ShipCountMin", null);
                                 return;
                             }
 
@@ -128,8 +128,7 @@ public class MatchmakingFunctionService extends MatchFunctionGrpc.MatchFunctionI
                                     gameRules.getMinPlayers(), gameRules.getMaxPlayers());
 
                         } catch (Exception e) {
-                            log.error("Failed to parse rules JSON: {}", e.getMessage());
-                            responseObserver.onError(new RuntimeException("Invalid rules JSON format"));
+                            rejectRules(responseObserver, "Invalid rules JSON format", e);
                             return;
                         }
                     }
@@ -194,7 +193,8 @@ public class MatchmakingFunctionService extends MatchFunctionGrpc.MatchFunctionI
                             backfillRules = gson.fromJson(rules.getJson(), GameRules.class);
                             log.info("Updated backfill rules: {}", backfillRules);
                         } catch (Exception e) {
-                            log.error("Failed to parse backfill rules JSON: {}", e.getMessage());
+                            // Backfill carries on without rules, so this is reported but not returned.
+                            Obs.recordClientError(log, e, "invalid backfill rules");
                         }
                     }
                 } else if (request.hasTicket()) {
@@ -242,6 +242,15 @@ public class MatchmakingFunctionService extends MatchFunctionGrpc.MatchFunctionI
                 }
             }
         };
+    }
+
+    /**
+     * Rejects a ruleset the caller sent. That is a client error: it is logged once at WARN, leaves
+     * the span status unset and is returned as INVALID_ARGUMENT.
+     */
+    private static void rejectRules(StreamObserver<?> responseObserver, String reason, Exception cause) {
+        Obs.recordClientError(log, new IllegalArgumentException(reason, cause), "invalid match rules");
+        responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(reason).withCause(cause).asRuntimeException());
     }
 
     private void pushMatchResultAndClearUnmatchedTickets(StreamObserver<MatchResponse> responseObserver,
